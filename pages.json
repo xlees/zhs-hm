@@ -35,6 +35,7 @@
 			"path": "pages/home/index",
 			"style": {
 				"navigationBarTitleText": "甄慧省",
+				"enablePullDownRefresh": true,
 				"onReachBottomDistance": 100
 				// "navigationStyle": "custom",	//自定义导航栏
 				// "app-plus": {

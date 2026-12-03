@@ -1,5 +1,5 @@
 <template>
-	<view class="container">
+	<view class="container home-page">
 
 		<!-- <view class="navBarBox"> -->
 
@@ -34,10 +34,6 @@
 					@click="navSearchList"
 				/>
 
-			</view>
-			<view v-if="showRefreshButton" class="home-refresh" @click="refreshCurrentCategory">
-				<uni-icons type="refreshempty" size="16" color="#f56c6c"></uni-icons>
-				<text>刷新当前类目</text>
 			</view>
 		</u-sticky>
 
@@ -227,7 +223,6 @@ const numhotItems = ref(5)
 const isnothing = ref(true)
 const hasMore = ref(true)
 const sourceIcon = ref(null)
-const scrollTop = ref(0)
 const current_tab = ref(0)
 const stickyStyle = ref('')
 const showPlaceholder = ref(false)
@@ -238,7 +233,6 @@ const loading = ref(true)
 const goods_list = ref<any[]>([])
 const leftGoods = computed(() => goods_list.value.filter((_item, index) => index % 2 === 0))
 const rightGoods = computed(() => goods_list.value.filter((_item, index) => index % 2 === 1))
-const showRefreshButton = ref(false)
 
 // console.log('\n#localLiving: ',lf, Api)
 const local_living = lf.localLiving()
@@ -349,49 +343,57 @@ const hotGoods = ref<any[]>([])
 
 // 首页电商活动卡片。图片使用现有 CDN 活动图，点击后拉起对应 App。
 const ecommerceActivity = {
-	image: config.static + '/cart-coupon-2026.jpeg',
-	deeplink: "tbopen://m.taobao.com/tbopen/index.html?action=ali.open.nav&module=h5&source=alimama&bc_fl_src=tunion_mm_mm&h5Url=https%3A%2F%2Fs.click.taobao.com%2FLHt7Lci"
+	image: config.static + '/fuli-down.png',
+	deeplink: "tbopen://m.taobao.com/tbopen/index.html?action=ali.open.nav&module=h5&source=alimama&bc_fl_src=tunion_mm_mm&h5Url=https%3A%2F%2Fs.click.taobao.com%2FN69IZch"
 }
 
 // 商品信息
 const goodsDec = ref(null)
-const pageId = ref(1)
+const pageId = ref(0)
 const pageSize = ref(20)
 
 // 所有分享
 let allShares = null
 
-const handleScrolltolower = (e) => {
-  console.log('到底了', e)
-}
+// 刷新或切换分类时，忽略之前尚未完成的请求。
+let goodsRequestId = 0
 
-// 获取猜你喜欢商品
+const loadGoodsPage = async (tabIndex: number, page: number) => {
+	const requestId = ++goodsRequestId
+	loading.value = true
+	if (current_tab.value !== tabIndex) {
+		current_tab.value = tabIndex
+		goods_list.value = []
+		pageId.value = 0
+		hasMore.value = true
+	}
 
-const fetchGuessGoods = async () => {
 	try {
 		const res = await uniCloud.callFunction({
-		name: 'cps',
-		data: {
-			action: 'core/homeRecommend',
+			name: 'cps',
 			data: {
-				page_id: pageId.value,
-				page_size: pageSize.value
+				action: tabIndex === 0 ? 'core/homeRecommend' : 'core/fetchCatsGoods',
+				data: {
+					page_id: page,
+					page_size: pageSize.value,
+					...(tabIndex === 0 ? {} : { cat_id: cats.value[tabIndex].cat_id })
+				}
 			}
-		}
 		})
-		const result = Array.isArray(res.result) ? res.result : []
-		console.log("\nguess goods result:\n", res)
-		if (result.length) goods_list.value.push(...result)
-		// 接口可能返回不足一页的数据；只有空页才表示没有下一页。
-		if (result.length === 0) hasMore.value = false
-		current_tab.value = 0
-		return result
+		if (requestId !== goodsRequestId) return
+		if (!Array.isArray(res.result)) throw new Error('商品列表返回异常')
+
+		if (page === 1) goods_list.value = res.result
+		else goods_list.value.push(...res.result)
+		pageId.value = page
+		hasMore.value = res.result.length > 0
+		const badge = cats.value[tabIndex].badge
+		if (badge) badge.isDot = false
+		if (hasMore.value) setTimeout(checkGoodsListBottom, 100)
 	} catch (error) {
-		console.log('请求猜你喜欢商品失败:', error)
-		throw error
+		if (requestId === goodsRequestId) Common.showToast('商品加载失败，请重试')
 	} finally {
-		loading.value = false
-		setTimeout(checkGoodsListBottom, 100)
+		if (requestId === goodsRequestId) loading.value = false
 	}
 }
 
@@ -422,89 +424,8 @@ const fetchHotGoods = () => {
 	});
 }
 
-// 获取分类商品
-const fetchTabGoods = (tab_index: number) => {
-	console.log("\n获取第", tab_index, " 个tab的商品列表...")
-
-	if (tab_index === 0) {		// 猜你喜欢
-
-		fetchGuessGoods()
-
-	} else {		// 分类 tab
-
-		return uniCloud.callFunction({
-			name: 'cps',
-			data: {
-				action: 'core/fetchCatsGoods',
-				data: {
-					cat_id: cats.value[tab_index].cat_id,
-					page_id: pageId.value,
-					page_size: pageSize.value
-				}
-			}
-		}).then(res => {
-			const result = Array.isArray(res.result) ? res.result : []
-			goods_list.value.push(...result)
-			if (result.length === 0) hasMore.value = false
-
-			loading.value = false
-			setTimeout(checkGoodsListBottom, 100)
-			return result
-		})
-
-	}
-}
-
-// 点击分类 tab
-const clickCatTab = (tab: any) => {
-	console.log("click tab:", tab)
-
-	let tab_index = tab.index
-	console.log("\n获取第", tab.index, " 个tab的商品列表...")
-
-	loading.value = true
-	if (tab.index !== current_tab.value) {
-		goods_list.value.length = 0
-		pageId.value = 1
-		hasMore.value = true
-	}
-	showRefreshButton.value = false
-
-	if (tab_index === 0) {		// 猜你喜欢
-
-		fetchGuessGoods()
-
-	} else {		// 分类 tab
-
-		uniCloud.callFunction({
-			name: 'cps',
-			data: {
-				action: 'core/fetchCatsGoods',
-				data: {
-					cat_id: cats.value[tab_index].cat_id,
-					page_id: pageId.value,
-					page_size: pageSize.value
-				}
-			}
-		})
-		.then(res => {
-			const result = Array.isArray(res.result) ? res.result : []
-			goods_list.value.push(...result)
-			hasMore.value = result.length > 0
-
-			current_tab.value = tab.index
-			loading.value = false
-
-			if ('badge' in cats.value[current_tab.value] && 'isDot' in cats.value[current_tab.value].badge) {
-				cats.value[current_tab.value].badge.isDot = false
-			}
-			setTimeout(checkGoodsListBottom, 100)
-		})
-
-	}
-
-
-
+const clickCatTab = (tab: { index: number }) => {
+	if (tab.index !== current_tab.value) loadGoodsPage(tab.index, 1)
 }
 
 // 获取容器尺寸
@@ -755,6 +676,7 @@ onLoad((opts: any) => {
 	// this.getContainerRect()
 
 	// 获取分享服务
+	// #ifdef APP-PLUS
 	plus.share.getServices(function(obj){
 		allShares = obj;
 
@@ -764,6 +686,7 @@ onLoad((opts: any) => {
 
 		alert("获取分享服务列表失败： "+JSON.stringify(err));
 	});
+	// #endif
 
 	// 手机状态栏的高度
 	statusBarHeight.value = uni.getWindowInfo()['statusBarHeight'];
@@ -791,7 +714,7 @@ onLoad((opts: any) => {
 	fetchHotGoods()
 
 	// 获取猜你喜欢商品
-	fetchGuessGoods()
+	loadGoodsPage(0, 1)
 
 	// console.log("store:", store_userAuth, store_userAuth.is_login)
 
@@ -835,27 +758,9 @@ onReady(() => {
 	// this.wxAdClickCapture()
 })
 
-const loadMoreGoods = async () => {
-	console.log("loadMoreGoods triggered. ", loading.value, hasMore.value, pageId.value)
-	if (loading.value || !hasMore.value) {
-		return
-	}
-
-	loading.value = true
-	const previousPage = pageId.value
-	pageId.value = previousPage + 1
-
-	try {
-		if (current_tab.value === 0) {
-			await fetchGuessGoods()
-		} else {
-			await fetchTabGoods(current_tab.value)
-		}
-	} catch (error) {
-		console.log('加载更多商品失败:', error)
-		pageId.value = previousPage
-	} finally {
-		loading.value = false
+const loadMoreGoods = () => {
+	if (!loading.value && hasMore.value) {
+		return loadGoodsPage(current_tab.value, pageId.value + 1)
 	}
 }
 
@@ -881,44 +786,16 @@ onReachBottom(() => {
 	loadMoreGoods()
 })
 
-// 刷新当前选中的类目，并从第一页重新加载
-const refreshCurrentCategory = async () => {
-	if (loading.value) return
-	loading.value = true
-	pageId.value = 1
-	hasMore.value = true
-	goods_list.value = []
-	showRefreshButton.value = false
-	try {
-		if (current_tab.value === 0) {
-			await fetchGuessGoods()
-		} else {
-			await fetchTabGoods(current_tab.value)
-		}
-	} catch (error) {
-		console.log('刷新当前类目失败:', error)
-	} finally {
-		loading.value = false
-	}
-}
-
-// 原生下拉刷新和页面内刷新按钮使用相同逻辑
 onPullDownRefresh(async () => {
-	await refreshCurrentCategory()
-	uni.stopPullDownRefresh()
+	try {
+		await loadGoodsPage(0, 1)
+	} finally {
+		uni.stopPullDownRefresh()
+	}
 })
 
 // onPageScroll 生命周期
 onPageScroll((e: any) => {
-	console.log("scroll page: ", e);
-	const previousScrollTop = scrollTop.value
-	if (e.scrollTop < previousScrollTop - 2) {
-		showRefreshButton.value = true
-	} else if (e.scrollTop > previousScrollTop + 2) {
-		showRefreshButton.value = false
-	}
-	// console.log("吸顶距离：\n",this.searchBarTop)
-
 	if (e.scrollTop > navBarHeight.value) {
 		// 搜索栏高度不变
 		searchBarHeight.value = menuButtonHeight.value
@@ -930,7 +807,6 @@ onPageScroll((e: any) => {
 		searchBarWidth.value = containerWidth.value - 8;
 	}
 
-	scrollTop.value = e.scrollTop
 	checkGoodsListBottom()
 })
 
@@ -1111,6 +987,15 @@ onBackPress(() => {
 </script>
 
 
+<style scoped>
+/* 让页面承接滚动，以触发 onReachBottom。 */
+.container.home-page {
+	min-height: 100vh;
+	height: auto;
+	overflow: visible;
+}
+</style>
+
 <style lang="scss">
 .goods-waterfall {
 	display: flex;
@@ -1212,6 +1097,9 @@ onBackPress(() => {
 .goods-card__source {
 	width: 34rpx;
 	height: 34rpx;
+	border-radius: 8rpx;
+	overflow: hidden;
+	background-color: transparent;
 	flex-shrink: 0;
 	margin-left: 6rpx;
 }
@@ -1250,22 +1138,6 @@ onBackPress(() => {
 .search-bar {
 	margin-top: 8rpx;
 	background-color: rgba(255,0,0,0.0);
-}
-
-.home-refresh {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	height: 64rpx;
-	margin: 0 16rpx 8rpx;
-	border-radius: 12rpx;
-	background-color: #fff;
-	color: #f56c6c;
-	font-size: 25rpx;
-}
-
-.home-refresh text {
-	margin-left: 8rpx;
 }
 
 .ecomm-menu {
