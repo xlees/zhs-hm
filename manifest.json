@@ -2,11 +2,12 @@
     "name" : "甄慧省",
     "appid" : "__UNI__5E17AC8",
     "description" : "一款基于deepseek、可以帮你省钱&赚钱的智能购物领券助手",
-    "versionName" : "1.0.9",
-    "versionCode" : 109,
+    "versionName" : "1.0.10",
+    "versionCode" : 110,
     "transformPx" : false,
     /* 5+App特有相关 */
     "app-plus" : {
+        "runmode" : "liberate",
         "darkmode" : true,
         "themeLocation" : "theme.json",
         "usingComponents" : true,
@@ -22,7 +23,8 @@
         "modules" : {
             "OAuth" : {},
             "Push" : {},
-            "Share" : {}
+            "Share" : {},
+            "VideoPlayer" : {}
         },
         /* 应用发布信息 */
         "distribute" : {
@@ -71,7 +73,8 @@
                 "push" : {
                     "unipush" : {
                         "version" : "2",
-                        "offline" : false
+                        "offline" : true,
+                        "honor" : {}
                     }
                 },
                 "share" : {

@@ -123,18 +123,50 @@
 		</u-sticky>
 
 		<!-- 商品列表 -->
-		<view class="goods-list-scroll">
+		<view class="goods-list-scroll"
+			:style="{ minHeight: goodsMinHeight + 'px' }"
+			@touchstart="startGoodsSwipe"
+			@touchend="finishGoodsSwipe"
+			@touchcancel="cancelGoodsSwipe"
+		>
 			<!-- 加载图标 -->
 			<view v-if="loading && goods_list.length < 1" class="dflex justify-center align-center">
 				<image :src="config.static+'/loading.gif'" mode="widthFix" class="wh-80"></image>
 			</view>
 
-			<view class="goods-waterfall" v-if="goods_list.length">
+			<view class="goods-waterfall">
 				<view class="goods-waterfall__column">
-					<view class="goods-card" v-for="item in leftGoods" :key="item.goodsId" @click="goodsDesc(item)">
+					<view class="goods-card goods-card--media">
+						<video
+							v-if="config.homeVideoUrl && !homeVideoFailed"
+							class="goods-card__media"
+							:src="config.homeVideoUrl"
+							:poster="config.homeVideoFallbackImage"
+							object-fit="cover"
+							:controls="false"
+							autoplay muted loop playsinline
+							@error="homeVideoFailed = true"
+						>
+							<!-- #ifdef APP-PLUS || APP-HARMONY -->
+							<cover-image class="goods-video-corner" style="top: 0; left: 0" src="/static/img/video-top-left.png" />
+							<cover-image class="goods-video-corner" style="top: 0; right: 0" src="/static/img/video-top-right.png" />
+							<cover-image class="goods-video-corner" style="bottom: 0; left: 0" src="/static/img/video-bottom-left.png" />
+							<cover-image class="goods-video-corner" style="bottom: 0; right: 0" src="/static/img/video-bottom-right.png" />
+							<cover-view class="goods-card__media" @click="openHomeVideoCard"></cover-view>
+							<!-- #endif -->
+						</video>
+						<image v-else class="goods-card__media" :src="config.homeVideoFallbackImage" mode="aspectFill" @click="openHomeVideoCard" />
+						<!-- #ifndef APP-PLUS || APP-HARMONY -->
+						<view v-if="config.homeVideoUrl && !homeVideoFailed" class="goods-card__media" @click="openHomeVideoCard"></view>
+						<!-- #endif -->
+					</view>
+					<view class="goods-card" v-for="item in leftGoods" :key="item.goodsId" @click="openGoodsCard(item)">
 						<image :src="item.goodsThumbUrl" mode="widthFix" class="goods-card__image" />
 						<view class="goods-card__content">
-							<text class="goods-card__title">{{ item.goodsName || '' }}</text>
+							<view class="goods-card__title">
+								<text v-if="isTaobaoSource(item.source)" class="goods-card__direct">直达领券</text>
+								<text>{{ item.goodsName || '' }}</text>
+							</view>
 							<view class="goods-card__meta">
 								<text v-if="source === 'vip'" class="goods-card__highlight">{{ (item.discount * 10).toFixed(0) }}折</text>
 								<text v-else class="goods-card__highlight">省 {{ item.discount }} 元</text>
@@ -151,10 +183,13 @@
 					</view>
 				</view>
 				<view class="goods-waterfall__column">
-					<view class="goods-card" v-for="item in rightGoods" :key="item.goodsId" @click="goodsDesc(item)">
+					<view class="goods-card" v-for="item in rightGoods" :key="item.goodsId" @click="openGoodsCard(item)">
 						<image :src="item.goodsThumbUrl" mode="widthFix" class="goods-card__image" />
 						<view class="goods-card__content">
-							<text class="goods-card__title">{{ item.goodsName || '' }}</text>
+							<view class="goods-card__title">
+								<text v-if="isTaobaoSource(item.source)" class="goods-card__direct">直达领券</text>
+								<text>{{ item.goodsName || '' }}</text>
+							</view>
 							<view class="goods-card__meta">
 								<text v-if="source === 'vip'" class="goods-card__highlight">{{ (item.discount * 10).toFixed(0) }}折</text>
 								<text v-else class="goods-card__highlight">省 {{ item.discount }} 元</text>
@@ -231,8 +266,10 @@ const keyword = ref('')
 const source = ref('pdd')
 const loading = ref(true)
 const goods_list = ref<any[]>([])
-const leftGoods = computed(() => goods_list.value.filter((_item, index) => index % 2 === 0))
-const rightGoods = computed(() => goods_list.value.filter((_item, index) => index % 2 === 1))
+const homeVideoFailed = ref(false)
+// 左列首位预留给视频，第一件商品从右列开始。
+const leftGoods = computed(() => goods_list.value.filter((_item, index) => index % 2 === 1))
+const rightGoods = computed(() => goods_list.value.filter((_item, index) => index % 2 === 0))
 
 // console.log('\n#localLiving: ',lf, Api)
 const local_living = lf.localLiving()
@@ -357,18 +394,32 @@ let allShares = null
 
 // 刷新或切换分类时，忽略之前尚未完成的请求。
 let goodsRequestId = 0
+const goodsMinHeight = ref(0)
+let pageScrollTop = 0
+
+function measureVisibleListHeight(): Promise<number> {
+	return new Promise(resolve => {
+		uni.createSelectorQuery().select('.goods-list-scroll').boundingClientRect(rect => {
+			const height = uni.getWindowInfo().windowHeight
+			resolve(rect && !Array.isArray(rect) ? Math.max(0, Math.ceil(height - rect.top)) : 0)
+		}).exec()
+	})
+}
 
 const loadGoodsPage = async (tabIndex: number, page: number) => {
 	const requestId = ++goodsRequestId
 	loading.value = true
-	if (current_tab.value !== tabIndex) {
-		current_tab.value = tabIndex
-		goods_list.value = []
-		pageId.value = 0
-		hasMore.value = true
-	}
-
 	try {
+		if (current_tab.value !== tabIndex) {
+			current_tab.value = tabIndex
+			// 清空旧商品前撑住当前视口，防止页面变短后滚动位置被重置。
+			const height = await measureVisibleListHeight()
+			if (requestId !== goodsRequestId) return
+			goodsMinHeight.value = height
+			goods_list.value = []
+			pageId.value = 0
+			hasMore.value = true
+		}
 		const res = await uniCloud.callFunction({
 			name: 'cps',
 			data: {
@@ -428,6 +479,73 @@ const clickCatTab = (tab: { index: number }) => {
 	if (tab.index !== current_tab.value) loadGoodsPage(tab.index, 1)
 }
 
+interface GoodsTouchPoint {
+	clientX: number
+	clientY: number
+}
+
+interface GoodsTouchEvent {
+	touches: ArrayLike<GoodsTouchPoint>
+	changedTouches: ArrayLike<GoodsTouchPoint>
+}
+
+const MIN_SWIPE_DISTANCE = 50
+let swipeStart: GoodsTouchPoint | null = null
+let suppressCardClickUntil = 0
+
+function startGoodsSwipe(event: GoodsTouchEvent) {
+	suppressCardClickUntil = 0
+	swipeStart = event.touches.length === 1 ? event.touches[0] : null
+}
+
+function cancelGoodsSwipe() {
+	swipeStart = null
+}
+
+function finishGoodsSwipe(event: GoodsTouchEvent) {
+	const start = swipeStart
+	swipeStart = null
+	if (!start || event.touches.length || event.changedTouches.length !== 1) return
+
+	const end = event.changedTouches[0]
+	const dx = end.clientX - start.clientX
+	const dy = end.clientY - start.clientY
+	if (Math.abs(dx) < MIN_SWIPE_DISTANCE || Math.abs(dx) <= Math.abs(dy) * 1.5) return
+
+	suppressCardClickUntil = Date.now() + 400
+	const index = current_tab.value + (dx < 0 ? 1 : -1)
+	if (index >= 0 && index < cats.value.length) clickCatTab({ index })
+}
+
+function openGoodsCard(item: Parameters<typeof goodsDesc>[0]) {
+	if (Date.now() >= suppressCardClickUntil) goodsDesc(item)
+}
+
+function openHomeVideoCard(): void {
+	if (Date.now() < suppressCardClickUntil) return
+	const activityUrl = config.homeVideoJdActivityUrl.trim()
+	if (!activityUrl) {
+		Common.showToast('活动链接暂未配置')
+		return
+	}
+
+	// #ifdef APP-PLUS || APP-HARMONY
+	try {
+		const params = { category: 'jump', des: 'm', url: activityUrl }
+		const deeplink = `openapp.jdmobile://virtual?params=${encodeURIComponent(JSON.stringify(params))}`
+		if (canOpenURL(deeplink)) openSchema(deeplink)
+		else Common.showToast('无法打开京东，请确认已安装京东 App')
+	} catch {
+		Common.showToast('打开活动失败，请稍后再试')
+	}
+	// #endif
+	// #ifndef APP-PLUS
+	// #ifndef APP-HARMONY
+	Common.showToast('请在 App 中打开此活动')
+	// #endif
+	// #endif
+}
+
 // 获取容器尺寸
 const getContainerRect = () => {
 
@@ -439,6 +557,10 @@ const getContainerRect = () => {
 			}
 		})
 		.exec()
+}
+
+function isTaobaoSource(source: string): boolean {
+	return source === 'tb' || source === 'taobao'
 }
 
 // 点击商品
@@ -458,7 +580,7 @@ const goodsDesc = (item: any) => {
 	// 	console.log("上报结果:", res)
 	// })
 
-	if (item.source === 'tb' || item.source ==="taobao") {
+	if (isTaobaoSource(item.source)) {
 
 		// 点击直接拉起淘宝app
 		uniCloud.callFunction({
@@ -796,6 +918,10 @@ onPullDownRefresh(async () => {
 
 // onPageScroll 生命周期
 onPageScroll((e: any) => {
+	if (goodsMinHeight.value && e.scrollTop < pageScrollTop) {
+		goodsMinHeight.value = Math.max(0, goodsMinHeight.value - (pageScrollTop - e.scrollTop))
+	}
+	pageScrollTop = e.scrollTop
 	if (e.scrollTop > navBarHeight.value) {
 		// 搜索栏高度不变
 		searchBarHeight.value = menuButtonHeight.value
@@ -994,6 +1120,41 @@ onBackPress(() => {
 	height: auto;
 	overflow: visible;
 }
+.goods-list-scroll {
+	overflow-anchor: none;
+}
+
+.goods-card--media {
+	position: relative;
+	height: 0;
+	padding-top: 133.333%;
+}
+
+.goods-card__media {
+	position: absolute;
+	top: 0;
+	left: 0;
+	width: 100%;
+	height: 100%;
+}
+
+.goods-video-corner {
+	position: absolute;
+	width: 20rpx;
+	height: 20rpx;
+}
+
+.goods-card__direct {
+	display: inline-block;
+	margin-right: 8rpx;
+	padding: 0 8rpx;
+	border-radius: 6rpx;
+	background-color: #ff5000;
+	color: #fff;
+	font-size: 20rpx;
+	line-height: 1.5;
+	white-space: nowrap;
+}
 </style>
 
 <style lang="scss">
@@ -1017,11 +1178,15 @@ onBackPress(() => {
 	margin-right: 0;
 }
 
+.goods-card,
+.goods-card__media {
+	overflow: hidden;
+	border-radius: 20rpx;
+}
+
 .goods-card {
 	width: 100%;
 	margin-bottom: 20rpx;
-	overflow: hidden;
-	border-radius: 20rpx;
 	background: #fff;
 }
 
